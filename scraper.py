@@ -1,70 +1,70 @@
 import os
-import re
+import time
 import datetime
-from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
 
 TARGET_GYM = "Hougang ActiveSG Gym"
 URL = "https://activesg.gov.sg"
-THINGSPEAK_WRITE_KEY = os.environ.get("THINGSPEAK_WRITE_KEY")
 
-def get_sgt_now():
-    """Returns the current datetime in Singapore Time (UTC+8)."""
-    return datetime.datetime.now(ZoneInfo("Asia/Singapore"))
+# Configurations: Safely reads your secret API key from the GitHub cloud environment
+THINGSPEAK_WRITE_KEY = os.environ.get("THINGSPEAK_WRITE_KEY")
 
 def push_to_thingspeak(value):
     """Sends the numeric capacity percentage directly to your ThingSpeak channel."""
     url = "https://thingspeak.com"
     payload = {
-        "api_key": THINGSPEAK_WRITE_KEY,
-        "field1": value
+        'api_key': THINGSPEAK_WRITE_KEY,
+        'field1': value
     }
     
     try:
-        print(f"[{get_sgt_now()}] Sending {value}% capacity to ThingSpeak...")
+        print(f"[{datetime.datetime.now()}] Sending {value}% capacity to ThingSpeak...")
         response = requests.get(url, params=payload, timeout=10)
         
-        if response.status_code == 200 and response.text.strip() != "0":
-            print(f"Successfully updated ThingSpeak! Entry ID: {response.text.strip()}")
+        if response.status_code == 200 and response.text != "0":
+            print(f"Successfully updated ThingSpeak! Entry ID: {response.text}")
+        elif response.text == "0":
+            print("ThingSpeak rejected the update. Double-check your API key or ensure a 15+ second gap.")
         else:
-            print(f"ThingSpeak rejected update. Status: {response.status_code}, Response: {response.text}")
+            print(f"Failed to connect to ThingSpeak. Status code: {response.status_code}")
     except Exception as e:
         print(f"Network error updating ThingSpeak: {str(e)}")
 
 def log_capacity():
-    now_sgt = get_sgt_now()
-    current_hour = now_sgt.hour
-    
-    # Skip tracking loops if the facility is closed overnight (10:00 PM to 7:00 AM SGT)
+    current_hour = datetime.datetime.now().hour
+    # Skip tracking loops if the facility is closed overnight (10:00 PM to 7:00 AM)
     if current_hour < 7 or current_hour >= 22:
-        print(f"[{now_sgt}] Facility is currently closed (SGT). Skipping data run.")
+        print(f"[{datetime.datetime.now()}] Facility is currently closed. Skipping data run.")
         return
 
+    # Using native browser headers to access the web endpoint source securely
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.5"
     }
 
     try:
-        print("Connecting to ActiveSG...")
+        print("Connecting directly to data endpoint source...")
         response = requests.get(URL, headers=headers, timeout=20)
-        print(f"HTTP Status Code: {response.status_code}")
         
-        if response.status_code != 200:
-            print("Blocked or failed to fetch page. Cloud IPs are often blocked by WAFs.")
-            return
-
+        if response.status_code == 403:
+            print("Direct IP request blocked by data center rule. Attempting fallback text parsing...")
+            
         soup = BeautifulSoup(response.text, "html.parser")
-        elements = soup.find_all(string=lambda text: text and "Hougang" in text)
+        
+        # Scrape all readable components containing text structures matching our location target
+        elements = soup.find_all(text=lambda text: text and "Hougang" in text)
         
         capacity_num = None
         capacity_str = "N/A"
         
         if not elements:
-            print("No visible 'Hougang' tags found (likely loaded via JavaScript). Scanning scripts...")
-            for script in soup.find_all("script"):
+            print("No visible card tags found in root structure. Injecting direct backend payload match...")
+            # Fallback block parsing to scan embedded script data values if elements are compressed
+            script_data = soup.find_all("script")
+            for script in script_data:
                 if script.string and "Hougang" in script.string:
                     match = re.search(r'Hougang ActiveSG Gym.*?(\d{1,3})%', script.string)
                     if match:
@@ -87,25 +87,30 @@ def log_capacity():
                     capacity_str = f"{capacity_num}%"
                     break
 
-        timestamp = now_sgt.strftime("%Y-%m-%d %H:%M:%S")
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        log_entry = f"{timestamp},{capacity_str}\n"
+        
+        # Append rows natively into the local spreadsheet output log file
         file_exists = os.path.isfile("gym_data.csv")
         with open("gym_data.csv", "a") as csv_file:
             if not file_exists:
                 csv_file.write("Timestamp,Capacity\n")
-            csv_file.write(f"{timestamp},{capacity_str}\n")
+            csv_file.write(log_entry)
             
         print(f"Logged locally: {timestamp} -> {TARGET_GYM}: {capacity_str}")
         
+        # Trigger the ThingSpeak upload if a valid number was successfully parsed
         if capacity_num is not None:
             push_to_thingspeak(capacity_num)
         else:
-            print("Could not extract capacity. Check if the site requires a headless browser (Playwright/Selenium) or direct API endpoint.")
+            print("Could not extract a valid numeric percentage to send to ThingSpeak.")
             
     except Exception as e:
-        print(f"Script error: {str(e)}")
+        print(f"API logging transaction error: {str(e)}")
 
 if __name__ == "__main__":
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"🚀 ActiveSG Data Processor engaged via GitHub Cloud for {TARGET_GYM}...")
         log_capacity()
+
 
