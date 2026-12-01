@@ -12,7 +12,8 @@ THINGSPEAK_WRITE_KEY = os.environ.get("THINGSPEAK_WRITE_KEY")
 
 def push_to_thingspeak(value):
     """Sends the numeric capacity percentage directly to your ThingSpeak channel."""
-    url = "https://thingspeak.com"
+    # url = "https://thingspeak.com"
+    url = "https://api.thingspeak.com/update?api_key=BWNA1REJBXQGAL3X&field1=0"
     payload = {
         'api_key': THINGSPEAK_WRITE_KEY,
         'field1': value
